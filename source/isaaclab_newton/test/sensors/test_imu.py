@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 import torch
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
+from isaaclab_newton.physics import KaminoPADMMSolverCfg, MJWarpSolverCfg, NewtonCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -48,14 +48,13 @@ class ImuTestSceneCfg(InteractiveSceneCfg):
     )
 
 
-@pytest.fixture
-def sim():
-    """Create a simulation context with Newton physics."""
+def _newton_sim(solver_cfg, deterministic_mode):
+    """Yield a Newton simulation context stepping ``solver_cfg``."""
     sim_cfg = SimulationCfg(
         dt=1.0 / 200.0,
         physics=NewtonCfg(
-            solver_cfg=MJWarpSolverCfg(),
-            deterministic_mode="run_to_run",
+            solver_cfg=solver_cfg,
+            deterministic_mode=deterministic_mode,
             num_substeps=1,
         ),
     )
@@ -63,6 +62,18 @@ def sim():
         sim._app_control_on_stop_handle = None
         sim.set_camera_view(eye=(5.0, 5.0, 5.0), target=(0.0, 0.0, 0.0))
         yield sim
+
+
+@pytest.fixture
+def sim():
+    """Create a simulation context with Newton physics."""
+    yield from _newton_sim(MJWarpSolverCfg(), "run_to_run")
+
+
+@pytest.fixture
+def kamino_sim():
+    """Create a simulation context with the Kamino solver, which supports no determinism guarantee."""
+    yield from _newton_sim(KaminoPADMMSolverCfg(), "not_guaranteed")
 
 
 def test_at_rest_measures_gravity_and_zero_angular_velocity(sim):
@@ -109,6 +120,11 @@ def test_at_rest_measures_gravity_and_zero_angular_velocity(sim):
         rtol=0.0,
     )
     torch.testing.assert_close(ang_vel, torch.zeros_like(ang_vel), atol=0.1, rtol=0.0)
+
+
+def test_kamino_at_rest_measures_gravity_and_zero_angular_velocity(kamino_sim):
+    """Kamino feeds the IMU the same free-fall and resting readings as the default solver."""
+    test_at_rest_measures_gravity_and_zero_angular_velocity(kamino_sim)
 
 
 def test_no_stale_data_after_scene_reset(sim):

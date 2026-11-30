@@ -23,7 +23,14 @@ The composite scene runs on the CPU without CUDA-graph capture. On CUDA, one own
 ordered-state republish recorded into a captured graph.
 """
 
-from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBackend, NewtonBackendCfg, NewtonCfg, NewtonManager
+from isaaclab_newton.physics import (
+    KaminoPADMMSolverCfg,
+    MJWarpSolverCfg,
+    NewtonBackend,
+    NewtonBackendCfg,
+    NewtonCfg,
+    NewtonManager,
+)
 from isaaclab_newton.test.fixtures.mock_newton import backend_stub
 
 from isaaclab.sim import FrameView, SimulationCfg
@@ -962,6 +969,27 @@ def test_handled_writes_read_the_reordered_state_of_the_current_physics_step(dev
             sim.step(render=False)
         assert not np.allclose(backend.numpy()[:, body_u2b], data._body_link_pose_w_user.numpy())
         np.testing.assert_allclose(read.numpy(), backend.numpy()[:, body_u2b])
+
+
+@pytest.mark.parametrize("device", test_devices(DeviceScope.CPU))
+def test_kamino_joint_position_target_drives_joint_to_target(device: str) -> None:
+    """Kamino brings a revolute joint to its position target [rad] with a stiff implicit drive."""
+    pendulum_cfg = ArticulationCfg(
+        prim_path="/World/Env_[^/]*/Pendulum",
+        spawn=local_usd("revolute_pendulum.usda"),
+        init_state=ArticulationCfg.InitialStateCfg(pos=(0.0, 0.0, 1.0)),
+        actuators={"joint": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=2000.0, damping=100.0)},
+    )
+    with build_simulation_context(sim_cfg=newton_sim_cfg(device, solver_cfg=KaminoPADMMSolverCfg())) as sim:
+        pendulum = spawn_assets(sim, {"pendulum": pendulum_cfg}, num_envs=1)["pendulum"]
+        sim.reset()
+        target = pendulum.data.default_joint_pos.torch + 0.5
+        pendulum.actuators.target_command.set_position_index(value=target)
+        for _ in range(200):
+            pendulum.write_data_to_sim()
+            sim.step()
+            pendulum.update(sim.cfg.dt)
+        torch.testing.assert_close(pendulum.data.joint_pos.torch, target, atol=1e-2, rtol=0.0)
 
 
 ##
